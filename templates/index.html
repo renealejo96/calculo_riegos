@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cálculo de Riegos PYGAN (mm/m²)</title>
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .card { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .kpi-label { font-size: 12px; text-transform: uppercase; color: #64748b; font-weight: 600; }
+    .kpi-val { font-size: 24px; font-weight: 700; margin-top: 4px; color: #0f172a; }
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 6px; text-transform: uppercase; }
+    select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; background: #fff; }
+    #chart { height: 480px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h2 style="margin:0;">Sistema de Cálculo y Monitoreo de Riegos (mm/m²)</h2>
+      <small style="color:#64748b;">Base histórica precargada lista para Linux / VPS • Semana ISO actual: {{ semana_actual }}</small>
+    </div>
+  </div>
+
+  <div class="kpis" id="kpis">
+    <div class="card"><div class="kpi-label">Registros Históricos</div><div class="kpi-val" id="kTotal">...</div></div>
+    <div class="card"><div class="kpi-label">Rango Semanas</div><div class="kpi-val" id="kSemanas">...</div></div>
+    <div class="card"><div class="kpi-label">Bloques Activos</div><div class="kpi-val" id="kBloques">...</div></div>
+    <div class="card"><div class="kpi-label">Ciclos Detectados</div><div class="kpi-val" id="kCiclos">...</div></div>
+  </div>
+
+  <div class="card controls">
+    <div>
+      <label>Cultivo</label>
+      <select id="selCultivo"></select>
+    </div>
+    <div>
+      <label>Ciclo Bloque a Evaluar (Barras)</label>
+      <select id="selBloque"></select>
+    </div>
+    <div>
+      <label>Meta Bloque Modelo (Línea Roja Punteada)</label>
+      <select id="selModelo"></select>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="chart"></div>
+  </div>
+
+  <script>
+    async function init() {
+      const res = await fetch('/api/resumen').then(r => r.json());
+      document.getElementById('kTotal').textContent = res.total_registros.toLocaleString();
+      document.getElementById('kSemanas').textContent = `${res.semana_min} → ${res.semana_max}`;
+      document.getElementById('kBloques').textContent = res.total_bloques;
+      document.getElementById('kCiclos').textContent = res.total_ciclos;
+
+      const selC = document.getElementById('selCultivo');
+      ['GYPSOPHILA', 'HYPERICUM', 'VERONICA', 'SOLIDAGO', 'SUNFLOWER'].forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c; opt.textContent = c;
+        selC.appendChild(opt);
+      });
+      selC.addEventListener('change', cargarCiclos);
+      document.getElementById('selBloque').addEventListener('change', graficar);
+      document.getElementById('selModelo').addEventListener('change', graficar);
+      await cargarCiclos();
+    }
+
+    async function cargarCiclos() {
+      const cult = document.getElementById('selCultivo').value;
+      const ciclos = await fetch(`/api/ciclos?cultivo=${cult}`).then(r => r.json());
+      const modelos = ciclos.filter(c => c.tipo_bloque === 'bq_modelo');
+
+      const selB = document.getElementById('selBloque');
+      const selM = document.getElementById('selModelo');
+      selB.innerHTML = ''; selM.innerHTML = '';
+
+      ciclos.forEach(c => {
+        const o = document.createElement('option');
+        o.value = c.id_ciclo; o.textContent = c.etiqueta_ciclo;
+        if (c.id_ciclo === '101_2026_C1') o.selected = true;
+        selB.appendChild(o);
+      });
+      modelos.forEach(c => {
+        const o = document.createElement('option');
+        o.value = c.id_ciclo; o.textContent = c.etiqueta_ciclo;
+        if (c.id_ciclo === '103_2026_C1') o.selected = true;
+        selM.appendChild(o);
+      });
+      await graficar();
+    }
+
+    async function graficar() {
+      const idB = document.getElementById('selBloque').value;
+      const idM = document.getElementById('selModelo').value;
+      if (!idB || !idM) return;
+
+      const data = await fetch(`/api/comparativo?id_ciclo_bloque=${idB}&id_ciclo_modelo=${idM}`).then(r => r.json());
+      const x = data.semanas.map(s => s.semana_ciclo);
+
+      const traces = [
+        { x, y: data.semanas.map(s => s.precipitacion_mm), name: 'Precipitación (mm)', type: 'bar', marker: { color: '#3b82f6' } },
+        { x, y: data.semanas.map(s => s.riego_caminos_mm), name: 'Riego Caminos (mm)', type: 'bar', marker: { color: '#10b981' } },
+        { x, y: data.semanas.map(s => s.riego_goteo_mm), name: 'Riego Goteo (mm)', type: 'bar', marker: { color: '#f59e0b' } },
+        { x, y: data.semanas.map(s => s.meta_modelo_mm), name: `Meta Modelo (${idM})`, type: 'scatter', mode: 'lines+markers', line: { color: '#dc2626', width: 3, dash: 'dash' } }
+      ];
+
+      Plotly.newPlot('chart', traces, {
+        barmode: 'stack',
+        title: `Comparativo Semana a Semana del Ciclo: ${idB} vs Meta ${idM}`,
+        xaxis: { title: 'Semana del Ciclo' },
+        yaxis: { title: 'Lámina de Agua (mm = L/m²)' },
+        legend: { orientation: 'h', y: -0.2 }
+      }, { responsive: true });
+    }
+
+    init();
+  </script>
+</body>
+</html>

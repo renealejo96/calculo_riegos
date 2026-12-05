@@ -1,0 +1,21 @@
+# Entorno virtual y cachés de Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pkl
+
+# Base SQLite local generada al arrancar (se auto-construye desde data/historico/*.parquet)
+data/riegos.db
+data/riegos.db-shm
+data/riegos.db-wal
+
+# Archivos locales pesados de Excel / Power BI Desktop
+*.pbix
+*.pbit
+*.xlsx
+*.xlsb
+~$*
+
+# Variables de entorno locales
+.env
