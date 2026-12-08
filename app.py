@@ -1,3 +1,4 @@
+
 """
 Aplicación base en Flask para Control y Cálculo de Riegos en mm (L/m²).
 Al arrancar en Linux o VPS, verifica e inicializa automáticamente 'data/riegos.db'
