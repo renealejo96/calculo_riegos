@@ -144,13 +144,22 @@ def cargar_estados_cultivo_polars(etl_dir: str) -> pl.DataFrame:
     semanas_disponibles = set(archivos_por_sem.keys())
     df_cache = None
     semanas_cacheadas = set()
+    semanas_modificadas = set()
 
     if CACHE_ETL_PARQUET.exists():
+        cache_mtime = os.path.getmtime(CACHE_ETL_PARQUET)
+        semanas_modificadas = {
+            sem
+            for sem, fpath in archivos_por_sem.items()
+            if os.path.getmtime(fpath) > cache_mtime
+        }
         df_cache = pl.read_parquet(CACHE_ETL_PARQUET)
-        df_cache = df_cache.filter(pl.col("SEMANA").is_in(list(semanas_disponibles)))
+        df_cache = df_cache.filter(
+            pl.col("SEMANA").is_in(list(semanas_disponibles - semanas_modificadas))
+        )
         semanas_cacheadas = set(df_cache["SEMANA"].unique().to_list())
 
-    semanas_faltantes = sorted(semanas_disponibles - semanas_cacheadas)
+    semanas_faltantes = sorted((semanas_disponibles - semanas_cacheadas) | semanas_modificadas)
     if not semanas_faltantes and df_cache is not None:
         print(f"Cargando ETL Polars desde Parquet ({len(semanas_disponibles)} semanas)...")
         return df_cache.sort(["SEMANA", "BLOQUE"])
