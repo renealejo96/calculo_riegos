@@ -115,10 +115,14 @@ def get_connection(db_path: Path = DB_PATH) -> sqlite3.Connection:
     return conn
 
 
-def inicializar_db_desde_historico(reset: bool = False, db_path: Path = DB_PATH) -> dict[str, int]:
+def inicializar_db_desde_historico(
+    reset: bool = False, sync: bool = False, db_path: Path = DB_PATH
+) -> dict[str, int]:
     """
-    Crea las tablas en SQLite y, si están vacías (o reset=True), carga todo el histórico
-    desde los archivos Parquet empaquetados en data/historico/.
+    Crea las tablas en SQLite y:
+      - Si están vacías o reset=True: carga todo el histórico limpio desde data/historico/*.parquet.
+      - Si sync=True: actualiza/inserta los datos históricos desde Parquet SIN sobrescribir
+        ningún registro que ya haya sido ingresado por la app web (origen = 'FORMULARIO_WEB').
     """
     if reset and db_path.exists():
         db_path.unlink()
@@ -128,10 +132,10 @@ def inicializar_db_desde_historico(reset: bool = False, db_path: Path = DB_PATH)
         conn.executescript(SCHEMA_SQL)
         cur = conn.execute("SELECT COUNT(*) FROM riegos_diarios")
         existentes = cur.fetchone()[0]
-        if existentes > 0 and not reset:
+        if existentes > 0 and not reset and not sync:
             return {"riegos_diarios": existentes, "cargado_desde_parquet": 0}
 
-        resumen = {"cargado_desde_parquet": 1}
+        resumen = {"cargado_desde_parquet": 1, "modo": "sync" if (sync and not reset) else "full"}
 
         # 1. Catálogo de bloques
         p_blq = HISTORICO_DIR / "bloques_catalogo.parquet"
@@ -161,18 +165,30 @@ def inicializar_db_desde_historico(reset: bool = False, db_path: Path = DB_PATH)
             )
             resumen["clima_diario"] = df_c.height
 
-        # 3. Histórico completo de riegos diarios en mm
+        # 3. Histórico completo de riegos diarios en mm (respetando FORMULARIO_WEB en modo sync)
         p_rie = HISTORICO_DIR / "riegos_diarios_mm.parquet"
         if p_rie.exists():
             df_r = pl.read_parquet(p_rie)
             conn.executemany(
                 """
-                INSERT OR REPLACE INTO riegos_diarios (
+                INSERT INTO riegos_diarios (
                     finca, semana, zona, bloque, cultivo, dia, orden_dia,
                     veces_caminos, min_goteo, precipitacion_mm,
                     riego_caminos_mm, riego_goteo_mm, evaporacion_mm,
                     aporte_total_mm, balance_mm, origen
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HISTORICO_EXCEL')
+                ON CONFLICT(semana, bloque, dia) DO UPDATE SET
+                    zona = excluded.zona,
+                    cultivo = excluded.cultivo,
+                    veces_caminos = excluded.veces_caminos,
+                    min_goteo = excluded.min_goteo,
+                    precipitacion_mm = excluded.precipitacion_mm,
+                    riego_caminos_mm = excluded.riego_caminos_mm,
+                    riego_goteo_mm = excluded.riego_goteo_mm,
+                    evaporacion_mm = excluded.evaporacion_mm,
+                    aporte_total_mm = excluded.aporte_total_mm,
+                    balance_mm = excluded.balance_mm
+                WHERE riegos_diarios.origen != 'FORMULARIO_WEB'
                 """,
                 df_r.select([
                     "FINCA", "SEMANA", "ZONA", "BLOQUE", "CULTIVO", "DIA", "ORDEN_DIA",
